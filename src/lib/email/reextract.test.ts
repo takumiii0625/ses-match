@@ -46,15 +46,32 @@ describe("reextractProjectFields — 案件の商流再抽出", () => {
     expect(res).toMatchObject({ total: 2, processed: 2, done: true, updated: 1, skipped: 1 });
   });
 
-  it("メールに商流記載がなければ更新しない（skip）", async () => {
+  it("メールに商流記載がなくても試行済みマークは立てる（再送防止）", async () => {
     db.project.count.mockResolvedValue(1);
     db.project.findMany.mockResolvedValue([
-      { id: "p1", emailSubject: "", emailFrom: "", emailBody: "本文", channelText: null },
+      { id: "p1", emailSubject: "", emailFrom: "", emailBody: "本文", channelText: null, reextractedAt: null },
     ]);
     parseProject.mockResolvedValue({ channelText: null, supportFee: false });
 
     const res = await reextractProjectFields(0, 8);
 
+    // 補完できる項目は無いが、再送防止のため reextractedAt だけは必ず書き込む。
+    expect(db.project.update).toHaveBeenCalledTimes(1);
+    const data = db.project.update.mock.calls[0][0].data;
+    expect(data.channelText).toBeUndefined();
+    expect(data.reextractedAt).toBeInstanceOf(Date);
+    expect(res).toMatchObject({ updated: 0, skipped: 1, done: true });
+  });
+
+  it("試行済み(reextractedAt!=null)の案件はLLM再送しない", async () => {
+    db.project.count.mockResolvedValue(1);
+    db.project.findMany.mockResolvedValue([
+      { id: "p1", emailSubject: "", emailFrom: "", emailBody: "本文", channelText: null, reextractedAt: new Date() },
+    ]);
+
+    const res = await reextractProjectFields(0, 8);
+
+    expect(parseProject).not.toHaveBeenCalled();
     expect(db.project.update).not.toHaveBeenCalled();
     expect(res).toMatchObject({ updated: 0, skipped: 1, done: true });
   });
@@ -100,6 +117,23 @@ describe("reextractTalentFields — 所属・性別・担当者名の再抽出",
 
     await reextractTalentFields(0, 8);
 
-    expect(db.talent.update.mock.calls[0][0].data).toEqual({ affiliation: "二社先" });
+    const data = db.talent.update.mock.calls[0][0].data;
+    expect(data.affiliation).toBe("二社先");
+    expect(data.gender).toBeUndefined(); // 既存値は上書きしない
+    expect(data.contactName).toBeUndefined();
+    expect(data.reextractedAt).toBeInstanceOf(Date); // 試行済みマークは立てる
+  });
+
+  it("試行済み(reextractedAt!=null)の人材はLLM再送しない", async () => {
+    db.talent.count.mockResolvedValue(1);
+    db.talent.findMany.mockResolvedValue([
+      { id: "t1", emailSubject: "", emailFrom: "", emailBody: "b", affiliation: null, gender: null, contactName: null, reextractedAt: new Date() },
+    ]);
+
+    const res = await reextractTalentFields(0, 8);
+
+    expect(parseTalent).not.toHaveBeenCalled();
+    expect(db.talent.update).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ updated: 0, skipped: 1, done: true });
   });
 });

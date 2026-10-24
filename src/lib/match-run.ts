@@ -537,16 +537,27 @@ export interface RematchPageResult {
   minScore: number;
 }
 
-/** 指定案件群について既にMatchがあるペア(projectId#talentId)の集合。判定済みスキップ用。 */
+/** 指定案件群について既に判定済みのペア(projectId#talentId)の集合。判定済みスキップ用。 */
 async function loadExistingMatchPairs(projectIds: string[]): Promise<Set<string>> {
   if (projectIds.length === 0) return new Set();
-  // 判定済みペア台帳（成立/不成立問わず記録）を参照。Match(成立70点以上のみ)ではなくこちらを見ることで、
-  // 過去に不成立だったペアも再判定をスキップできる。
-  const rows = await prisma.matchJudgment.findMany({
-    where: { projectId: { in: projectIds } },
-    select: { projectId: true, talentId: true },
-  });
-  return new Set(rows.map((r) => `${r.projectId}#${r.talentId}`));
+  // 判定済みペア台帳（成立/不成立問わず記録）と、既存Matchの双方を参照して和集合にする。
+  // 台帳(MatchJudgment)が本来の参照元だが、台帳の書き込みは fire-and-forget で失敗を握りつぶすため
+  // (recordJudgedPairs)、台帳に無いが Match には有るペアが生じ得る。その穴を塞いで二重判定(二重課金)を防ぐ。
+  // Match は成立70点以上しか残らないので、不成立ペアのスキップには台帳が引き続き必要。
+  const [judgments, matches] = await Promise.all([
+    prisma.matchJudgment.findMany({
+      where: { projectId: { in: projectIds } },
+      select: { projectId: true, talentId: true },
+    }),
+    prisma.match.findMany({
+      where: { projectId: { in: projectIds } },
+      select: { projectId: true, talentId: true },
+    }),
+  ]);
+  const set = new Set<string>();
+  for (const r of judgments) set.add(`${r.projectId}#${r.talentId}`);
+  for (const r of matches) set.add(`${r.projectId}#${r.talentId}`);
+  return set;
 }
 
 /** 判定した(人材×案件)ペアを台帳に記録（成立/不成立問わず）。再判定スキップの元になる。 */

@@ -204,6 +204,9 @@ model Talent {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  // 既存データのAI再抽出(reextract)を一度でも試行したら立てる試行済みマーク。
+  // 所属/性別/担当者名が埋まらないレコードを実行のたびにLLM再送しないため、結果に関わらずセットする。
+  reextractedAt DateTime?
 
   org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   assignee    User?        @relation("TalentAssignee", fields: [assigneeId], references: [id])
@@ -267,6 +270,8 @@ model Project {
   receivedDate DateTime @default(now())
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  // 再抽出(reextract)の試行済みマーク。商流が埋まらない案件を実行のたびにLLM再送しないため、結果に関わらずセットする。
+  reextractedAt DateTime?
 
   org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   assignee  User?        @relation("ProjectAssignee", fields: [assigneeId], references: [id])

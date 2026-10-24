@@ -644,13 +644,24 @@ export class AnthropicAIService implements AIService {
     return denull(JSON.parse(text.text)) as ParsedSkillSheet;
   }
 
-  /** 差し戻し分析の1エージェント（1観点）を実行し、抽出した箇条書きを返す。 */
-  private async rejectionAgent(system: string, input: string): Promise<string> {
+  /** 差し戻し分析の1エージェント（1観点）を実行し、抽出した箇条書きを返す。
+   *  共通ルール＋差し戻し一覧(sharedSystem)は全観点で不変なので1つ目のキャッシュ境界にし、
+   *  観点ごとに変わる担当指示(focus)を2つ目のブロックに置く。先頭エージェントがキャッシュ書き込み、
+   *  残りは読み出しになり、同一の大きな入力を4回全額送っていた無駄を削減（内容は不変＝抽出結果に影響なし）。 */
+  private async rejectionAgent(sharedSystem: string, focus: string): Promise<string> {
     const res = await this.client.messages.create({
       model: MODEL,
       max_tokens: 1000,
-      system: [{ type: "text", text: system }],
-      messages: [{ role: "user", content: input }],
+      system: [
+        { type: "text", text: sharedSystem, cache_control: { type: "ephemeral" } },
+        { type: "text", text: focus },
+      ],
+      messages: [
+        {
+          role: "user",
+          content: "上記の差し戻し一覧から、あなたの担当観点に該当する傾向だけを抽出してください。",
+        },
+      ],
     });
     logUsage("rejection-analysis", res.usage);
     const text = res.content.find((b) => b.type === "text");
@@ -675,12 +686,10 @@ export class AnthropicAIService implements AIService {
 - 箇条書き本文のみ出力（前置き・見出し・コードブロック不要）。`;
 
     // SES実務で最頻の「商流詰まり」を最重要エージェントとして厚く分析する。
-    const AGENTS: { tag: string; system: string }[] = [
+    const AGENTS: { tag: string; focus: string }[] = [
       {
         tag: "商流・契約形態",
-        system: `${COMMON}
-
-【あなたの担当＝商流・契約形態（最重要）】商流に起因する差し戻しを重点的に、具体的に抽出してください。次を必ず点検する:
+        focus: `【あなたの担当＝商流・契約形態（最重要）】商流に起因する差し戻しを重点的に、具体的に抽出してください。次を必ず点検する:
 - 商流の深さ超過（自社が仲介すると+1段深くなる点を踏まえた「自社視点N社先まで」の超過）。
 - 「貴社/御社まで・貴社所属/社員/プロパー/要員/フリーランスまで」＝受信会社止まり案件に他社人材を当てている。
 - 委託回数・N次請け制限の超過。
@@ -690,9 +699,7 @@ export class AnthropicAIService implements AIService {
       },
       {
         tag: "単価・粗利",
-        system: `${COMMON}
-
-【あなたの担当＝単価・粗利】単価/粗利に起因する差し戻しを抽出してください。次を点検する:
+        focus: `【あなたの担当＝単価・粗利】単価/粗利に起因する差し戻しを抽出してください。次を点検する:
 - 逆ザヤ・粗利ゼロ（案件単価 ≤ 人材単価）で送っている他社人材。
 - 案件予算上限を明確に超える希望単価。
 - 単価が近接・レンジ重複・応相談なのに過剰に弾いている運用ミス（減点しすぎ）。
@@ -700,9 +707,7 @@ export class AnthropicAIService implements AIService {
       },
       {
         tag: "勤務地・稼働",
-        system: `${COMMON}
-
-【あなたの担当＝勤務地・勤務形態・稼働】次を点検する:
+        focus: `【あなたの担当＝勤務地・勤務形態・稼働】次を点検する:
 - 常駐/出社案件に対する居住地域の不一致（地方区分をまたぐ通勤不可）。
 - 出社頻度の不整合（週N出社に対し人材が対応不可）。
 - 「地方在住不可／首都圏のみ」案件への地方人材。
@@ -711,9 +716,7 @@ export class AnthropicAIService implements AIService {
       },
       {
         tag: "スキル・属性",
-        system: `${COMMON}
-
-【あなたの担当＝スキル・経験・年齢・国籍】次を点検する:
+        focus: `【あなたの担当＝スキル・経験・年齢・国籍】次を点検する:
 - 必須スキル/技術スタックの不足・別言語（大分類一致だけの誤マッチ）。
 - 必須の経験年数不足。
 - 年齢制限の超過。
@@ -722,9 +725,11 @@ export class AnthropicAIService implements AIService {
       },
     ];
 
+    // 共通ルール＋差し戻し一覧は全観点で共有（1つ目のキャッシュ境界）。観点別の担当指示だけ差し替える。
+    const sharedSystem = `${COMMON}\n\n# 差し戻し一覧\n${input}`;
     const parts = await Promise.all(
       AGENTS.map(async (a) => {
-        const body = await this.rejectionAgent(a.system, input);
+        const body = await this.rejectionAgent(sharedSystem, a.focus);
         return { tag: a.tag, body };
       }),
     );
@@ -838,7 +843,8 @@ export class AnthropicAIService implements AIService {
       .map((c) =>
         [
           `- talentId: ${c.talentId}`,
-          `  氏名: ${c.name} / 年齢: ${c.age ?? "?"} / 国籍: ${c.nationality ?? "?"} / 日本語: ${c.japaneseLevel ?? "記載なし"} / 区分: ${c.talentType ?? "?"} / 所属: ${c.affiliation ?? "?"}`,
+          // 氏名は判定に使わない（talentIdで識別）ため送らない（トークン削減＋PIIをLLMに渡さない）。
+          `  年齢: ${c.age ?? "?"} / 国籍: ${c.nationality ?? "?"} / 日本語: ${c.japaneseLevel ?? "記載なし"} / 区分: ${c.talentType ?? "?"} / 所属: ${c.affiliation ?? "?"}`,
           `  スキル: ${formatSkillsWithYears(c.skills, c.skillYears) || "(不明)"}`,
           `  希望単価: ${c.desiredRateMin ?? "?"}〜${c.desiredRateMax ?? "?"}万`,
           `  リモート希望: ${c.remotePreference ?? "?"}`,
@@ -868,7 +874,13 @@ export class AnthropicAIService implements AIService {
         messages: [
           {
             role: "user",
-            content: `${projectBlock}\n\n# 候補人材（複数）\n${candidateBlock}`,
+            // 案件ブロックは同一案件の全バッチ（最大4回）で不変なので、system直後の2つ目の
+            // キャッシュ境界として切り出す。2バッチ目以降は案件ブロックもキャッシュ読み出しになり、
+            // 毎バッチ全額再送していた入力を削減（内容は不変＝判定結果に影響なし）。
+            content: [
+              { type: "text", text: projectBlock, cache_control: { type: "ephemeral" } },
+              { type: "text", text: `\n\n# 候補人材（複数）\n${candidateBlock}` },
+            ],
           },
         ],
       }),
