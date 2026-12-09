@@ -10,16 +10,19 @@ const clerkEnabled = !!process.env.CLERK_SECRET_KEY;
 export async function addToAllowlist(email: string) {
   if (!clerkEnabled) return;
   const client = await clerkClient();
-  try {
-    await client.allowlistIdentifiers.createAllowlistIdentifier({
-      identifier: email,
-      notify: false,
-    });
-  } catch (err) {
-    // duplicate は許容（手動でダッシュボードから追加済みのケース）
-    const message = err instanceof Error ? err.message : String(err);
-    if (!/already|duplicate/i.test(message)) throw err;
-  }
+  // 重複エラーのメッセージ形式に依存しないよう、先に存在確認する
+  // （手動でダッシュボードから追加済みのケースがある）。
+  const list = await client.allowlistIdentifiers.getAllowlistIdentifierList({
+    limit: 100,
+  });
+  const exists = list.data.some(
+    (a) => a.identifier.toLowerCase() === email.toLowerCase(),
+  );
+  if (exists) return;
+  await client.allowlistIdentifiers.createAllowlistIdentifier({
+    identifier: email,
+    notify: false,
+  });
 }
 
 /** メールを許可リストから外す（存在しなければ何もしない）。 */
