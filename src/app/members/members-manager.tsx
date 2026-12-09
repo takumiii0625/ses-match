@@ -50,10 +50,10 @@ export function MembersManager({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? "エラーが発生しました");
-        return false;
+        return null;
       }
       router.refresh();
-      return true;
+      return data;
     } finally {
       setBusy(false);
     }
@@ -61,13 +61,15 @@ export function MembersManager({
 
   async function addMember(e: React.FormEvent) {
     e.preventDefault();
-    const ok = await call("/api/members", {
+    const data = await call("/api/members", {
       method: "POST",
       body: JSON.stringify({ name, email, role }),
     });
-    if (ok) {
+    if (data) {
       setNotice(
-        `${email} を追加しました。本人に「${location.origin}/sign-in から Google でログイン」と案内してください。`,
+        data.existing
+          ? `${email} は登録済みのため、ログインできるようにしました。本人に「${location.origin}/sign-in から Google でログイン」と案内してください。`
+          : `${email} を追加しました。本人に「${location.origin}/sign-in から Google でログイン」と案内してください。`,
       );
       setName("");
       setEmail("");

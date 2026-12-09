@@ -37,12 +37,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 既存ユーザー（例: seed済みメンバー）は許可リスト登録だけ行い、
+    // Googleでログインできる状態にする。
     const dup = await prisma.user.findUnique({ where: { email } });
     if (dup) {
-      return NextResponse.json(
-        { error: "このメールアドレスは既に登録されています" },
-        { status: 409 },
-      );
+      await addToAllowlist(email);
+      return NextResponse.json({ ok: true, user: dup, existing: true });
     }
 
     const org = await getCurrentOrg();
