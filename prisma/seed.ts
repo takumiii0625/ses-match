@@ -20,7 +20,7 @@ async function main() {
 
   const [yoshioka, katono, sato, nakano] = await Promise.all([
     prisma.user.create({
-      data: { orgId: org.id, name: "吉岡", email: "t.yoshioka@obfall.co.jp", role: "ADMIN" },
+      data: { orgId: org.id, name: "吉岡", email: "t.yoshioka@obfall.co.jp", role: "MEMBER" },
     }),
     prisma.user.create({
       data: { orgId: org.id, name: "上遠野博紀", email: "katono@obfall.co.jp", role: "MEMBER" },
@@ -32,6 +32,16 @@ async function main() {
       data: { orgId: org.id, name: "中野莉歩", email: "nakano@obfall.co.jp", role: "MEMBER" },
     }),
   ]);
+
+  // システム管理者（Clerk許可リスト管理を含む全権限）
+  await prisma.user.create({
+    data: {
+      orgId: org.id,
+      name: "システム管理者",
+      email: "obfall.dev@gmail.com",
+      role: "ADMIN",
+    },
+  });
 
   // --- In-house talents (mirrors the observed list) ---
   await prisma.talent.create({

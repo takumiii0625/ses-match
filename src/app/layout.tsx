@@ -5,19 +5,18 @@ import "./globals.css";
 import { Sidebar } from "@/components/sidebar";
 import { MatchJobProvider } from "@/components/match-job";
 import { prisma } from "@/lib/prisma";
+import { getCurrentUser } from "@/lib/current-user";
 
 const authEnabled = !!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
 async function getSidebarUser() {
   try {
-    const org = await prisma.organization.findFirst({
-      orderBy: { createdAt: "asc" },
-      include: {
-        users: { where: { role: "ADMIN" }, take: 1, orderBy: { name: "asc" } },
-      },
-    });
+    const [me, org] = await Promise.all([
+      getCurrentUser(),
+      prisma.organization.findFirst({ orderBy: { createdAt: "asc" } }),
+    ]);
     return {
-      userName: org?.users[0]?.name ?? "ゲスト",
+      userName: me?.name ?? "ゲスト",
       orgName: org?.name ?? "",
     };
   } catch {
